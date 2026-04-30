@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Job Automation</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>Job Automation</h1>
+    <div class="status-pill" id="status-pill">idle</div>
+  </header>
+
+  <main class="layout">
+    <section class="panel left-panel">
+      <div class="template-bar">
+        <label for="template-select">Template:</label>
+        <select id="template-select"></select>
+        <button class="secondary small" id="save-template-btn" title="Save current form values as a new template">Save as…</button>
+        <button class="secondary small" id="delete-template-btn" title="Delete the currently selected template">Delete</button>
+      </div>
+
+      <div class="hero-block">
+        <label class="hero-label" for="hero-search-query">What jobs should I search for?</label>
+        <input class="hero-input" id="hero-search-query" data-config="searchQuery" placeholder="e.g. Data Scientist, Chemist, Lab Technician…" />
+
+        <label class="hero-label" for="hero-location-mode">Where?</label>
+        <div class="hero-location-row">
+          <select id="hero-location-mode">
+            <option value="anywhere">Anywhere (no filter)</option>
+            <option value="custom">Custom location…</option>
+          </select>
+          <input id="hero-location-input" data-config="searchLocation" class="hidden" placeholder="City, State or ZIP" />
+        </div>
+
+        <label class="hero-label hero-label-spaced" for="hero-current-location">Your current location <span class="hero-sublabel">(used to auto-fill application forms)</span></label>
+        <input class="hero-input hero-input-medium" id="hero-current-location" data-config="city" placeholder="e.g. Syracuse, NY, USA" />
+      </div>
+
+      <div class="drop-zone" id="drop-zone">
+        <div class="drop-zone-inner">
+          <div class="drop-icon" id="drop-icon">PDF</div>
+          <div class="drop-title" id="drop-title">Drag &amp; Drop Resume</div>
+          <div class="drop-sub" id="resume-path">No resume selected</div>
+          <button class="link-btn" id="pick-resume-btn">or browse…</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="saved">Use Saved Settings</button>
+        <button class="tab-btn" data-tab="manual">Manual Config</button>
+      </div>
+
+      <!-- TAB: Saved Settings (Form-Fill Verification) -->
+      <div class="tab-pane active" data-pane="saved">
+        <div class="verification">
+          <h2>Form-Fill Verification</h2>
+          <p class="verification-note">
+            These are the key values the bot will type into application forms.
+            Edit them in the Manual Config tab if anything is wrong.
+          </p>
+          <div class="kv-grid" id="profile-kv"></div>
+        </div>
+
+        <button class="big-cta" id="run-saved-btn">
+          Launch with Saved Settings
+        </button>
+      </div>
+
+      <!-- TAB: Manual Config -->
+      <div class="tab-pane" data-pane="manual">
+        <h2>Search &amp; Fill Settings</h2>
+        <p class="verification-note">All fields below are saved to the active template. Search Query and Location have a quick-edit copy in the hero block above — both stay in sync as you type.</p>
+        <div class="form-grid">
+          <label>Search Query<input data-config="searchQuery" /></label>
+          <label>Search Location<input data-config="searchLocation" placeholder="(blank = nationwide)" /></label>
+          <label>Max Applications<input data-config="maxApplications" type="number" min="1" /></label>
+          <label>ZIP Code<input data-config="zipCode" /></label>
+          <label>Current Location<input data-config="city" placeholder="e.g. Syracuse, NY, USA" /></label>
+          <label>Salary<input data-config="salary" /></label>
+          <label>Years Experience<input data-config="yearsExperience" /></label>
+          <label>Education<input data-config="educationLevel" /></label>
+          <label>Willing to Relocate<input data-config="willingToRelocate" /></label>
+          <label>Preferred Day<input data-config="preferredDay" /></label>
+          <label>Preferred Time<input data-config="preferredTime" /></label>
+          <label>LinkedIn<input data-config="linkedin" /></label>
+          <label>Time Zone<input data-config="timeZone" /></label>
+          <label>Prior Job Title<input data-config="priorJobTitle" placeholder="e.g. QC Chemist" /></label>
+          <label>Prior Employer<input data-config="priorJobCompany" placeholder="e.g. Acme Labs" /></label>
+          <label>Prior Job Duration<input data-config="priorJobDuration" placeholder="e.g. 2 years" /></label>
+          <label>Authorized to Work<input data-config="authorizedToWork" /></label>
+          <label>Needs Sponsorship<input data-config="needsSponsorship" /></label>
+        </div>
+
+        <h2>Integrations</h2>
+        <div class="form-grid">
+          <label>Notion API Key<input data-integration="notionKey" type="password" /></label>
+          <label>Notion Database ID<input data-integration="notionDatabaseId" /></label>
+          <label>2Captcha API Key (Cloudflare Turnstile)<input data-integration="twoCaptchaApiKey" type="password" placeholder="paste 2captcha.com api key" /></label>
+        </div>
+
+        <div class="button-row">
+          <button class="primary" id="save-config-btn">Save Settings</button>
+          <button class="secondary" id="reset-config-btn">Reset to Defaults</button>
+          <button class="big-cta inline" id="run-manual-btn">Launch with Manual Config</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel right-panel">
+      <h2>Run Log</h2>
+      <div class="log-console" id="log-console"></div>
+    </section>
+  </main>
+
+  <!-- Save-template modal: replaces native window.prompt which is disabled in Electron. -->
+  <div class="modal-backdrop hidden" id="save-template-modal">
+    <div class="modal">
+      <h3 id="save-template-title">Save Template</h3>
+      <p class="modal-sub" id="save-template-sub">Enter a name for this template. If the name already exists, it will be overwritten.</p>
+      <input id="save-template-input" type="text" placeholder="Template name" />
+      <div class="modal-row">
+        <button class="primary" id="save-template-confirm">Save</button>
+        <button class="secondary" id="save-template-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prompt modal: shown when the automation module asks the user a question -->
+  <div class="modal-backdrop hidden" id="prompt-modal">
+    <div class="modal">
+      <h3 id="prompt-question">Question</h3>
+      <div id="prompt-options"></div>
+      <div class="modal-row" id="prompt-yesno-row">
+        <button class="primary yesno-btn" id="prompt-yes">Yes</button>
+        <button class="secondary yesno-btn" id="prompt-no">No</button>
+      </div>
+      <input id="prompt-input" type="text" placeholder="Or type a custom answer…" />
+      <div class="modal-row">
+        <button class="primary" id="prompt-submit">Continue</button>
+        <button class="secondary" id="prompt-skip">Skip</button>
+        <button class="danger hidden" id="prompt-exit">Exit Run</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

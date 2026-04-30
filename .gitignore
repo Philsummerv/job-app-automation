@@ -1,0 +1,16 @@
+node_modules/
+node_modules
+.env
+.env.local
+automation-profile/
+*.txt
+*.pdf
+.claude/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+.vscode/
+.idea/
