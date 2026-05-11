@@ -609,6 +609,52 @@ async function fillFormField(target, field, answer, page, log) {
   }
 }
 
+// Last-resort "advance" button finder. Used when the strict selector list
+// misses a non-standard label (e.g. "Review your application", "Apply",
+// "Continue to next step"). Scans every visible enabled button on the page
+// and its frames, scores them by text match, and returns the highest scorer.
+// Returns `{ handle, frame, text }` or null. Buttons matching cancel/back/
+// skip-style labels are excluded so we never click a destructive control.
+async function findAdvanceButton(page) {
+  const POSITIVE_RE = /\b(review|continue|submit|next|apply|proceed|advance|finish|send|save and (continue|submit)|review (and|your) (application|submit|details))\b/i;
+  const NEGATIVE_RE = /\b(back|cancel|withdraw|close|skip|dismiss|report|feedback|help|sign in|sign out|log in|log out|delete|remove|edit|undo)\b/i;
+
+  let best = null;
+  for (const frame of [page, ...page.frames()]) {
+    let handles;
+    try {
+      handles = await frame.$$('button, [role="button"], a[href]');
+    } catch { continue; }
+
+    for (const handle of handles) {
+      let info;
+      try {
+        info = await handle.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          const visible =
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.visibility !== "hidden" &&
+            style.display !== "none" &&
+            !el.disabled &&
+            el.getAttribute("aria-disabled") !== "true";
+          const text = (el.innerText || el.textContent || el.getAttribute("aria-label") || "").trim();
+          return { text, area: rect.width * rect.height, visible };
+        });
+      } catch { continue; }
+      if (!info.visible || !info.text || info.text.length >= 80) continue;
+      if (NEGATIVE_RE.test(info.text)) continue;
+      if (!POSITIVE_RE.test(info.text)) continue;
+      const score = 1000 + Math.min(info.area, 50000) / 1000;
+      if (!best || score > best.score) {
+        best = { score, text: info.text, frame, handle };
+      }
+    }
+  }
+  return best ? { handle: best.handle, frame: best.frame, text: best.text } : null;
+}
+
 // ─── Application page loop ──────────────────────────────────────────────────────
 
 async function fillApplicationPages(page, context, ctx) {
@@ -909,8 +955,12 @@ async function fillApplicationPages(page, context, ctx) {
       'button:has-text("Submit your application")',
       'button:has-text("Submit application")',
       'button:has-text("Submit")',
+      'button:has-text("Review your application")',
+      'button:has-text("Review application")',
+      'button:has-text("Review and submit")',
       'button:has-text("Review details")',
       'button:has-text("Save and continue")',
+      'button:has-text("Save and submit")',
       'button.ia-continueButton',
     ];
     for (const sel of submitSelectors) {
@@ -1005,8 +1055,13 @@ async function fillApplicationPages(page, context, ctx) {
       for (const contSel of [
         'button:has-text("Continue")',
         'button:has-text("Save and continue")',
+        'button:has-text("Review your application")',
+        'button:has-text("Review application")',
+        'button:has-text("Review and submit")',
         'button:has-text("Review details")',
         'button:has-text("Next")',
+        'button:has-text("Proceed")',
+        'button:has-text("Apply")',
         'button[type="button"]:has-text("Continue")',
       ]) {
         continueBtn = await target.$(contSel).catch(() => null);
@@ -1027,6 +1082,17 @@ async function fillApplicationPages(page, context, ctx) {
     if (doneCheckText.includes("your application has been submitted")) {
       log.info("  Application submitted and VERIFIED!");
       return "verified";
+    }
+
+    // Last-resort fallback: scan every visible button across all frames for
+    // any with positive "advance" text we haven't explicitly listed
+    // (e.g. "Review your application" variants on review-application pages).
+    const fallback = await findAdvanceButton(page);
+    if (fallback) {
+      log.info(`  Fallback advance button found: "${fallback.text.trim()}" — clicking.`);
+      await fallback.handle.click({ force: true }).catch(() => {});
+      await page.waitForLoadState("networkidle", { timeout: 1500 }).catch(() => {});
+      continue;
     }
 
     log.info("  No Continue/Submit button found.");
@@ -1271,17 +1337,25 @@ async function runScout(opts = {}) {
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
 
-  if (!config.searchLocation) {
-    try {
-      const locInput = page.locator('input[name="l"]');
-      if (await locInput.count() > 0) {
-        await locInput.click();
-        await page.keyboard.press("Control+A");
-        await page.keyboard.press("Backspace");
+  // URL-based `&l=` is unreliable: Indeed sometimes drops it, and Chrome
+  // autofill can stomp the field. Always reconcile the visible location box
+  // with `searchLocation` after the page loads.
+  try {
+    const locInput = page.locator('input[name="l"]').first();
+    if (await locInput.count() > 0) {
+      await locInput.click();
+      await page.keyboard.press("Control+A");
+      await page.keyboard.press("Backspace");
+      await page.waitForTimeout(200);
+      if (loc) {
+        await locInput.type(loc, { delay: 30 });
         await page.waitForTimeout(300);
+        await page.keyboard.press("Enter");
+        await page.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(800);
       }
-    } catch { /* location field may not exist */ }
-  }
+    }
+  } catch { /* location field may not exist */ }
 
   await humanEmulation(page);
   await checkForCaptcha(page);
